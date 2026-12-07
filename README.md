@@ -54,7 +54,7 @@ git push -u origin main
 
 - Dedicated Folder: `/var/www/agents_team_5061`
 - Dedicated Systemd Service: `agents_team_5061.service`
-- Dedicated TCP Port: **`5061` ONLY** *(Ports `5050`, `5055`, `5056`, `5057`, `5058`, `5059`, `5060` and all other GitHub folders remain 100% untouched.)*
+- Dedicated TCP Port: **`5062` ONLY** *(Chromium/Edge block `5060`/`5061` as VoIP SIP `ERR_UNSAFE_PORT`; Ports `5050`–`5059` remain 100% untouched.)*
 
 SSH into your Hostinger VPS and run:
 
@@ -68,12 +68,12 @@ chmod +x setup_hostinger_5061.sh
 ./setup_hostinger_5061.sh
 ```
 
-### Live HTTP Endpoints on Port `5061`
-- **Live Journal & Multi-Broker Admin Control Desk:** `http://YOUR_VPS_IP:5061/`
-- **Gold 1-Year Cycle-8 V3 Backtest Report:** `http://YOUR_VPS_IP:5061/backtest/gold` *(also `/backtest`)*
-- **BTC 1-Year Cycle-8 V4 Backtest Report:** `http://YOUR_VPS_IP:5061/backtest/btc`
-- **ETH 1-Year Cycle-8 V4 Backtest Report:** `http://YOUR_VPS_IP:5061/backtest/eth`
-- **16-Agent + Cycle-8 Architecture Map:** `http://YOUR_VPS_IP:5061/agents`
+### Live HTTP Endpoints on Browser-Safe Port `5062`
+- **Live Journal & Multi-Broker Admin Control Desk:** `http://YOUR_VPS_IP:5062/`
+- **Gold 1-Year Cycle-8 V3 Backtest Report:** `http://YOUR_VPS_IP:5062/backtest/gold` *(also `/backtest`)*
+- **BTC 1-Year Cycle-8 V4 Backtest Report:** `http://YOUR_VPS_IP:5062/backtest/btc`
+- **ETH 1-Year Cycle-8 V4 Backtest Report:** `http://YOUR_VPS_IP:5062/backtest/eth`
+- **16-Agent + Cycle-8 Architecture Map:** `http://YOUR_VPS_IP:5062/agents`
 
 ### Service Management
 ```bash

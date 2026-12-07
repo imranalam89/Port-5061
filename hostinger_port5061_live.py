@@ -479,7 +479,7 @@ def mask_secret(val: str, prefix: str = "dk_") -> str:
 
 def load_env_config() -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
-        "PORT": int(os.getenv("PORT5061", os.getenv("MULTIBROKER_PORT", os.getenv("PORT", "5061")))),
+        "PORT": int(os.getenv("PORT5061", os.getenv("MULTIBROKER_PORT", os.getenv("PORT", "5062")))),
         "ADMIN_PASSWORD": os.getenv("ADMIN_PASSWORD", "admin123"),
         "DELTA_BASE_URL": os.getenv("DELTA_BASE_URL", "https://api.india.delta.exchange"),
         "DELTA_API_KEY": os.getenv("DELTA_API_KEY", ""),
@@ -490,7 +490,7 @@ def load_env_config() -> Dict[str, Any]:
         "TELEGRAM_BOT_TOKEN": os.getenv("TELEGRAM_BOT_TOKEN", ""),
         "TELEGRAM_CHAT_ID": os.getenv("TELEGRAM_CHAT_ID", ""),
         "TELEGRAM_DAILY_IST": os.getenv("TELEGRAM_DAILY_IST", "23:55"),
-        "PUBLIC_JOURNAL_URL": os.getenv("PUBLIC_JOURNAL_URL", "http://62.72.31.29:5061/"),
+        "PUBLIC_JOURNAL_URL": os.getenv("PUBLIC_JOURNAL_URL", "http://62.72.31.29:5062/"),
         "INBOUND_WEBHOOK_TOKEN": os.getenv("INBOUND_WEBHOOK_TOKEN", ""),
     }
     if os.path.exists(ENV_PATH):
@@ -502,9 +502,8 @@ def load_env_config() -> Dict[str, Any]:
                         k, v = line.split("=", 1)
                         k = k.strip()
                         val = v.strip().strip('"').strip("'")
-                        if k in ("PORT", "MULTIBROKER_PORT"):
-                            if k == "MULTIBROKER_PORT":
-                                cfg["PORT"] = int(val)
+                        if k in ("PORT", "PORT5061", "MULTIBROKER_PORT"):
+                            cfg["PORT"] = int(val)
                         elif k == "LEVERAGE":
                             cfg["LEVERAGE"] = int(val)
                         elif k == "FIXED_RISK_USD":
@@ -513,8 +512,11 @@ def load_env_config() -> Dict[str, Any]:
                             cfg[k] = val
         except Exception:
             pass
-    if cfg["PORT"] in (5050, 5055, 5056, 5057, 5058) and not os.getenv("FORCE_CUSTOM_PORT"):
-        cfg["PORT"] = 5061
+    # Never collide with sibling ports (5050..5059) or Chromium ERR_UNSAFE_PORT SIP ports (5060, 5061)
+    if cfg["PORT"] in (5050, 5055, 5056, 5057, 5058, 5059, 5060, 5061) and not os.getenv("FORCE_CUSTOM_PORT"):
+        cfg["PORT"] = 5062
+    if ":5061" in str(cfg.get("PUBLIC_JOURNAL_URL", "")):
+        cfg["PUBLIC_JOURNAL_URL"] = str(cfg["PUBLIC_JOURNAL_URL"]).replace(":5061", f":{cfg['PORT']}")
     return cfg
 
 

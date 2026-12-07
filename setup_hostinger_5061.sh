@@ -53,25 +53,25 @@ Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
-Environment=PORT5061=5061
-Environment=PORT=5061
+Environment=PORT5061=5062
+Environment=PORT=5062
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
-echo "🛡️ Allowing TCP Port 5061 in firewall..."
+echo "🛡️ Allowing browser-safe TCP Port 5062 in firewall (5060/5061 are SIP-blocked by Chrome/Edge)..."
 if command -v ufw &>/dev/null; then
-    ufw allow 5061/tcp 2>/dev/null || true
+    ufw allow 5062/tcp 2>/dev/null || true
 elif command -v firewall-cmd &>/dev/null; then
-    firewall-cmd --permanent --add-port=5061/tcp 2>/dev/null || true
+    firewall-cmd --permanent --add-port=5062/tcp 2>/dev/null || true
     firewall-cmd --reload 2>/dev/null || true
 fi
 
 if [ -f /etc/csf/csf.conf ]; then
-    if ! grep -q "5061" /etc/csf/csf.conf; then
-        sed -i 's/TCP_IN = "/TCP_IN = "5061,/g' /etc/csf/csf.conf
+    if ! grep -q "5062" /etc/csf/csf.conf; then
+        sed -i 's/TCP_IN = "/TCP_IN = "5062,/g' /etc/csf/csf.conf
         csf -r 2>/dev/null || true
     fi
 fi
@@ -84,13 +84,13 @@ VPS_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 VPS_IP="${VPS_IP:-62.72.31.29}"
 echo ""
 echo "=================================================================="
-echo "  ✅ PORT 5061 CYCLE-8 ALPHA HYBRID RUNNING 24/7 ON PORT 5061!    "
+echo "  ✅ PORT 5061 CYCLE-8 ENGINE RUNNING 24/7 ON BROWSER PORT 5062!  "
 echo "=================================================================="
-echo "  📊 Live Control Journal : http://${VPS_IP}:5061/"
-echo "  🥇 Gold 1Y C8 Backtest  : http://${VPS_IP}:5061/backtest/gold"
-echo "  ₿  BTC 1Y C8 Backtest   : http://${VPS_IP}:5061/backtest/btc"
-echo "  Ξ  ETH 1Y C8 Backtest   : http://${VPS_IP}:5061/backtest/eth"
-echo "  🧠 16-Agent Architecture: http://${VPS_IP}:5061/agents"
+echo "  📊 Live Control Journal : http://${VPS_IP}:5062/"
+echo "  🥇 Gold 1Y C8 Backtest  : http://${VPS_IP}:5062/backtest/gold"
+echo "  ₿  BTC 1Y C8 Backtest   : http://${VPS_IP}:5062/backtest/btc"
+echo "  Ξ  ETH 1Y C8 Backtest   : http://${VPS_IP}:5062/backtest/eth"
+echo "  🧠 16-Agent Architecture: http://${VPS_IP}:5062/agents"
 echo "  🤖 Service Status       : systemctl status agents_team_5061"
 echo "  📋 Live Engine Logs     : journalctl -u agents_team_5061 -f"
 echo "=================================================================="
