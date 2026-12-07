@@ -1,0 +1,26 @@
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Secrets & Live Runtime State (Never commit to GitHub)
+.env
+port5061_runtime_config.json
+live_journal_port5061.json
+l2_1m_history.jsonl
+l2_1m_history.jsonl.*
+*.log
+
+# Duplicate local alias HTML
+live_journal_port5061.html
+
+# Research Caches (>100 MB .pkl / .parquet / raw JSON datasets)
+data/
+*.parquet
+*.pkl
+
+# Older Intermediate Research HTML Reports (~237 MB) — keep ONLY the 3 active Cycle-8 1-Year Champion Reports
+backtest_*.html
+gold_*_FORENSICS_PORT5061.html
+!backtest_ETH_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html
+!backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html
+!backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html
