@@ -32,7 +32,10 @@ if [ ! -f "$APP_DIR/.env" ]; then
     fi
 else
     chmod 600 "$APP_DIR/.env" 2>/dev/null || true
-    echo "✅ Existing $APP_DIR/.env preserved."
+    sed -i 's/^PORT5061=5061/PORT5061=5062/' "$APP_DIR/.env" 2>/dev/null || true
+    sed -i 's/^PORT=5061/PORT=5062/' "$APP_DIR/.env" 2>/dev/null || true
+    sed -i 's/:5061/:5062/g' "$APP_DIR/.env" 2>/dev/null || true
+    echo "✅ Existing $APP_DIR/.env preserved (Port synced to browser-safe 5062)."
 fi
 
 echo "🧪 Running pure-stdlib verification check..."
@@ -62,23 +65,33 @@ WantedBy=multi-user.target
 EOF
 
 echo "🛡️ Allowing browser-safe TCP Port 5062 in firewall (5060/5061 are SIP-blocked by Chrome/Edge)..."
-if command -v ufw &>/dev/null; then
-    ufw allow 5062/tcp 2>/dev/null || true
-elif command -v firewall-cmd &>/dev/null; then
+if command -v firewall-cmd &>/dev/null && systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --add-port=5062/tcp 2>/dev/null || true
+    for z in $(firewall-cmd --get-active-zones 2>/dev/null | awk '!/^[[:space:]]/{print $1}'); do
+        firewall-cmd --permanent --zone="$z" --add-port=5062/tcp 2>/dev/null || true
+    done
     firewall-cmd --reload 2>/dev/null || true
 fi
-
+if command -v ufw &>/dev/null; then
+    ufw allow 5062/tcp 2>/dev/null || true
+fi
 if [ -f /etc/csf/csf.conf ]; then
     if ! grep -q "5062" /etc/csf/csf.conf; then
         sed -i 's/TCP_IN = "/TCP_IN = "5062,/g' /etc/csf/csf.conf
         csf -r 2>/dev/null || true
     fi
 fi
+if command -v iptables &>/dev/null; then
+    iptables -C INPUT -p tcp --dport 5062 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 5062 -j ACCEPT 2>/dev/null || true
+fi
 
 systemctl daemon-reload
 systemctl enable agents_team_5061.service
 systemctl restart agents_team_5061.service
+sleep 2
+echo "🔎 Verifying local HTTP listener on Port 5062..."
+ss -tlnp | grep 5062 || true
+curl -sI http://127.0.0.1:5062/ | head -n 3 || true
 
 VPS_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 VPS_IP="${VPS_IP:-62.72.31.29}"
