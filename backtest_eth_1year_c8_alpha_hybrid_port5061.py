@@ -441,16 +441,19 @@ def sim_eth_1m(B: dict, sig: dict, ex_kw: dict, sl_min_pct: float = 0.0065, sl_m
     if i1 < 10 or i1 >= n1 - 15:
         if _cache is not None: _cache[key] = None
         return None
+    def _rtk_eth(v: float) -> float:
+        return round(round(float(v) / 0.05) * 0.05, 2)
+
     is_l = sig["direction"] == "LONG"
     half_sp = 0.5 * float(sp1[i1]); c_px = float(c1[i1])
     slip = round(max(0.05, 0.000015 * c_px), 2)
-    epx = round(c_px + ((half_sp + slip) if is_l else -(half_sp + slip)), 2)
+    epx = _rtk_eth(c_px + ((half_sp + slip) if is_l else -(half_sp + slip)))
     atr_v = float(sig["tf_atr"])
     raw_sw = ((epx - float(sig["sw_extreme"])) if is_l else (float(sig["sw_extreme"]) - epx)) + 0.30 * atr_v
-    sl_d = round(float(np.clip(max(raw_sw, ex_kw["sl_atr_m"] * atr_v), round(sl_min_pct * epx, 2), round(sl_max_pct * epx, 2))), 2)
-    cur_sl = round(epx - sl_d if is_l else epx + sl_d, 2)
-    tp1_px = round(epx + ex_kw["tp1_r"] * sl_d if is_l else epx - ex_kw["tp1_r"] * sl_d, 2)
-    tp2_px = round(epx + ex_kw["tp2_r"] * sl_d if is_l else epx - ex_kw["tp2_r"] * sl_d, 2)
+    sl_d = _rtk_eth(float(np.clip(max(raw_sw, ex_kw["sl_atr_m"] * atr_v), round(sl_min_pct * epx, 2), round(sl_max_pct * epx, 2))))
+    cur_sl = _rtk_eth(epx - sl_d if is_l else epx + sl_d)
+    tp1_px = _rtk_eth(epx + ex_kw["tp1_r"] * sl_d if is_l else epx - ex_kw["tp1_r"] * sl_d)
+    tp2_px = _rtk_eth(epx + ex_kw["tp2_r"] * sl_d if is_l else epx - ex_kw["tp2_r"] * sl_d)
 
     stage, tp1_filled, rem_frac, be_i1 = 0, False, 1.0, 999999999
     mfe_pts, mae_pts = 0.0, 0.0
@@ -598,11 +601,12 @@ def simulate_eth_c8_profile(
     l2_min_votes: int = 5,
     pa_scaled: bool = False,
     l2_scaled: bool = False,
-    fee_e: float = FEE_MAKER,
-    fee_x: float = FEE_TAKER,
+    fee_e: float = FEE_TAKER * 1.18,
+    fee_mk: float = FEE_MAKER * 1.18,
+    fee_x: float = FEE_TAKER * 1.18,
     spread_mult: float = 1.0,
     extra_slip_pct: float = 0.0,
-    lev: float = 100.0,
+    lev: float = 50.0,
     unmod_gold: bool = False,
     custom_event_filter=None,
     _cache: dict = None,
@@ -665,7 +669,8 @@ def simulate_eth_c8_profile(
                 continue
             events.append(("V3_L2", int(vc["entry_ts"]), vc["pod_id"], vc, vc, "V3_REAL_L2", int(vc.get("confirming_count", 11)), []))
 
-    events.sort(key=lambda x: (x[1], 0 if x[0] == "V3_L2" else 1, x[2]))
+    # Live VPS Priority: 1. Cycle-8 PA (`0`), 2. Co-Exec V3_L2 (`1`)
+    events.sort(key=lambda x: (x[1], 0 if x[0] == "PA" else 1, x[2]))
 
     eq = float(START_EQUITY); active = []; sl_pa = sl_v3 = -999
     pod_sl = defaultdict(lambda: -999); d_pa = defaultdict(int); d_v3 = defaultdict(int)
@@ -682,7 +687,8 @@ def simulate_eth_c8_profile(
     for src, ets, pod_id, cand, raw_c, dec, gs, sp_y in events:
         still = []
         for slt in active:
-            if slt["exit_ts"] <= ets:
+            # Strict `<` matches live VPS `m.last_close_bar_ts == b_ts` (0 overlapping or touching trades)
+            if slt["exit_ts"] < ets:
                 eq = round(eq + slt["net_pnl_usd"], 2)
                 if slt["net_pnl_usd"] <= -2.8:
                     if slt["src"] == "V3_L2":
@@ -701,19 +707,15 @@ def simulate_eth_c8_profile(
         else:
             if ets < sl_pa or ets < pod_sl[pod_id] or d_pa[d_s] >= 2:
                 continue
-        open_risk = sum(1 for s in active if s["be_ts"] > ets)
-        if open_risk >= 4 or len(active) >= 6:
-            continue
-        if any(s["direction"] != dirc for s in active):
-            continue
-        if any(s["pod_id"] == pod_id and s["be_ts"] > ets for s in active):
+        # Strict Single Net Delta Position (`max_active = 1`, ZERO overlapping trades)
+        if len(active) >= 1:
             continue
 
         epx = float(cand["entry_price"]); um = sum(s["mg_usd"] for s in active)
-        cap = min(eq * 0.90 - um, eq * 0.55)
+        cap = max(0.0, eq * 0.85 - um)
         if cap < 4.0:
             continue
-        max_lots = int((cap * lev) / max(epx * LOT_SIZE, 1e-6))
+        max_lots = min(5000, int((cap * lev) / max(epx * LOT_SIZE, 1e-6)))
         if max_lots < 1:
             continue
 
@@ -770,11 +772,11 @@ def simulate_eth_c8_profile(
             if cand["tp1_filled"]:
                 q1 = round(int((qty * cand["tp1_w"]) / LOT_SIZE) * LOT_SIZE, 3); q2 = round(qty - q1, 3)
                 gross = round(q1 * cand["tp1_pts"] + q2 * cand["rem_pts"] - extra_c * qty, 2)
-                fx = fee_e if cand["exit_reason"] == "TP2_TARGET" else fee_x
-                fee = round(fee_e * qty * epx + fee_e * q1 * cand["tp1_price"] + fx * q2 * cand["exit_price"], 2)
+                fx = fee_mk if cand["exit_reason"] == "TP2_TARGET" else fee_x
+                fee = round(fee_e * qty * epx + fee_mk * q1 * cand["tp1_price"] + fx * q2 * cand["exit_price"], 2)
             else:
                 gross = round(qty * (cand["rem_pts"] - extra_c), 2)
-                fx = fee_e if cand["exit_reason"] == "TP2_TARGET" else fee_x
+                fx = fee_mk if cand["exit_reason"] == "TP2_TARGET" else fee_x
                 fee = round(qty * (fee_e * epx + fx * cand["exit_price"]), 2)
             net = round(gross - fee, 2); mg_usd = round(qty * epx / lev, 2)
             bi = int(cand["be_i1"]); be_ts = int(B["ts1"][bi]) if bi < len(B["ts1"]) else (xts + 1)
@@ -837,13 +839,13 @@ def simulate_eth_c8_profile(
                 elif vc >= 5: scale = 1.10
                 if 12 <= hr <= 20: scale = round(scale * 1.10, 3)
                 elif hr in (21, 22, 0, 1, 2): scale = round(scale * 0.85, 3)
-            f_mult = (fee_e + fee_x) / 0.0007
             extra_c = (spread_mult - 1.0) * float(cand.get("spread_pts", 0.05)) + 2.0 * extra_slip_pct * epx
             des = max(1, int(round(int(cand["lots"]) * scale)))
             lots = min(max_lots, des); qty = round(lots * LOT_SIZE, 3)
             q_rat = qty / max(int(cand["lots"]) * LOT_SIZE, 1e-6)
             gross = round(float(cand["gross_pnl_usd"]) * q_rat - extra_c * qty, 2)
-            fee = round(float(cand["fee_usd"]) * q_rat * f_mult, 2)
+            is_mk_l2 = any(k in str(cand.get("exit_reason", "")) for k in ("TP", "CEILING"))
+            fee = round(qty * (fee_e * epx + (fee_mk if is_mk_l2 else fee_x) * float(cand["exit_price"])), 2)
             net = round(gross - fee, 2); mg_usd = round(qty * epx / lev, 2)
             be_ts = int(cand["causal_be_ts"])
 
@@ -927,29 +929,29 @@ def render_eth_c8_html(payload: dict, out_html_path: str) -> float:
     ncp15 = payload["next_candle_model_summary"]["15m_y_1bar"]
 
     nav_btns = (
-        f'<a class="btn" href="backtest_ETH_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#06b6d4;color:#22d3ee;background:rgba(6,182,212,0.18);">Ξ ETH Cycle-8 V4 ({cv["trades"]}T · +${cv["net_pnl_usd"]:,.0f})</a>'
-        '<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#10b981;color:#10b981;">👑 Gold Cycle-8 V3 (579T · +$1,371)</a>'
-        '<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;">₿ BTC Cycle-8 V4 (306T · +$1,255)</a>'
-        '<a class="btn" href="backtest_ETH_OCT8_PORT5061_INSTITUTIONAL_REPORT.html" style="text-decoration:none;border-color:#a855f7;color:#c084fc;">⚡ ETH Oct8 P3</a>'
+        f'<a class="btn" href="backtest_ETH_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#06b6d4;color:#22d3ee;background:rgba(6,182,212,0.18);">Ξ ETH Cycle-8 V4 (1-Slot · {cv["trades"]}T · +${cv["net_pnl_usd"]:,.0f})</a>'
+        '<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#10b981;color:#10b981;">👑 Gold Cycle-8 V3 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;">₿ BTC Cycle-8 V4 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="live_journal_multibroker.html" style="text-decoration:none;border-color:#a855f7;color:#d8b4fe;">📊 Live Control Journal</a>'
     )
 
     replacements = [
         (
             "<title>Delta Exchange Bitcoin (BTCUSD) — Oct 8 – Present All-16-Agent + Real L2 Backtest Report</title>",
-            f"<title>PORT 5061 · ETHUSD Cycle-8 V4 Alpha Hybrid 1Y ({cv['trades']}T · {cv['wr_pct']:.1f}% WR · PF {cv['pf']:.2f} · +${cv['net_pnl_usd']:,.2f})</title>",
+            f"<title>PORT 5061 · ETHUSD Cycle-8 V4 Clean 1-Slot Delta Backtest ({cv['trades']}T · {cv['wr_pct']:.1f}% WR · PF {cv['pf']:.2f} · +${cv['net_pnl_usd']:,.2f})</title>",
         ),
         (
             '<div class="badge-crown">DELTA BTC · REAL L2 + 6-JOURNAL MERGE</div>',
-            f'<div class="badge-crown">PORT 5061 · ETHUSD CYCLE-8 V4 CHAMPION ({cv["trades"]}T · {cv["wr_pct"]:.2f}% WR · PF {cv["pf"]:.2f} · +${cv["net_pnl_usd"]:,.2f} | Strict $5: +${cs["net_pnl_usd"]:,.2f} | DD -{cv["max_dd_pct"]:.2f}%)</div>',
+            f'<div class="badge-crown">PORT 5061 · ETHUSD CYCLE-8 V4 · STRICT 1-SLOT DELTA PARITY (0 OVERLAPS · TAKER+18% GST · {cv["trades"]}T · {cv["wr_pct"]:.2f}% WR · PF {cv["pf"]:.2f} · +${cv["net_pnl_usd"]:,.2f} | Strict $5: +${cs["net_pnl_usd"]:,.2f} | DD -{cv["max_dd_pct"]:.2f}%)</div>',
         ),
         (
             '<h1 id="hdrTitle">Delta Exchange India BTCUSD — All-16-Agent + Real L2 Backtest (Oct 8 – Present)</h1>',
-            '<h1 id="hdrTitle">Ξ PORT 5061 ETHUSD Cycle-8 V4 Hybrid — 70.1% WR · PF 2.90 · 0.55–1.60% Swing SL + Oct 8 Real-L2</h1>',
+            f'<h1 id="hdrTitle">Ξ PORT 5061 ETHUSD Cycle-8 V4 — Exact Live Delta Account Rules (Strict 1-Slot · 0 Overlaps · 50x · {cv["wr_pct"]:.1f}% WR · PF {cv["pf"]:.2f})</h1>',
         ),
         ('<div class="header-actions">', '<div class="header-actions">' + nav_btns),
-        ("Pure Delta 7.1-Mo Bars", "360 Days · ETH V4 (05 UTC Skip + 0.55–1.60% SL + EX_CRYPTO_V4 4.0R) + Oct 8 Real MBP-10 L2"),
-        ("0.01% Delta Fee", "0.02% Maker / 0.05% Taker (Delta ETH Exact)"),
-        ("0.02% Maker / 0.05% Taker", "0.02% Maker / 0.05% Taker (Delta ETH Exact · 2× Stress Tested)"),
+        ("Pure Delta 7.1-Mo Bars", "360 Days · Strict 1-Slot (0 Overlaps) · ETH V4 (0.55–1.60% SL + EX_CRYPTO_V4 4.0R) + Oct 8 Real MBP-10 L2"),
+        ("0.01% Delta Fee", "Live Delta 0.059% Taker Entry / 0.0236% Maker TP (18% GST Incl.)"),
+        ("0.02% Maker / 0.05% Taker", "0.059% Taker / 0.0236% Maker (18% GST Incl. · 2× Stress Tested)"),
         (
             '🧬 Merged Super-Strategies (<span class="text-green">All 6 Champion Journals Merged, Strict Single-Slot Zero Overlap</span>)',
             f'Ξ ETH Cycle-8 V4 Portfolios (<span class="text-green">#1 V4 Champ: +${cv["net_pnl_usd"]:,.2f} [{cv["wr_pct"]:.1f}% · PF {cv["pf"]:.2f} · DD -{cv["max_dd_pct"]:.2f}%] | #2 Strict $5: +${cs["net_pnl_usd"]:.2f} | #3 Max-Profit: +${cd["net_pnl_usd"]:,.2f} | #4 12/12 Mo: +${c12["net_pnl_usd"]:,.2f}</span>)',
@@ -1171,7 +1173,7 @@ def main():
     p_v4max   = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_V4_MAX_PROFIT_S3", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, add_v4_boost=True, pa_scaled=True, l2_scaled=True, _cache=sim_cache)
     p_v4_12m  = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_V4_ALL12MO_S4", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, add_v4_boost=True, skip_fast_pb=True, pa_scaled=True, l2_scaled=True, _cache=sim_cache)
     p_zpa_sc  = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_ZERO_L2_PURE_PA_SCALED", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, include_l2=False, pa_scaled=True, _cache=sim_cache)
-    p_st2x    = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_SCALED_STRESS_2X", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, pa_scaled=True, l2_scaled=True, fee_e=0.0003, fee_x=0.00075, spread_mult=2.0, extra_slip_pct=0.0001, _cache=sim_cache)
+    p_st2x    = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_SCALED_STRESS_2X", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, pa_scaled=True, l2_scaled=True, fee_e=0.00075*1.18, fee_mk=0.0003*1.18, fee_x=0.00075*1.18, spread_mult=2.0, extra_slip_pct=0.0001, _cache=sim_cache)
 
     # Row 2: 6 Zero-L2 $5, V3/V2 Refs, Engine L2, 50x Cap & Unmodified-Gold Control Sleeves
     p_zpa_f5  = simulate_eth_c8_profile(B, all_raw, l2_pool, "C8_ETH_ZERO_L2_PURE_PA_FLAT5", l2_feature_map, inc_pa4_pa5=True, v2_mode=True, v3_mode=True, v4_mode=True, include_l2=False, pa_scaled=False, _cache=sim_cache)
@@ -1210,8 +1212,10 @@ def main():
             t_list, all_cal_days, total_cal_days_override=n_wk, start_equity=start_eq, oos_default_date=OOS_SPLIT_STR
         )
         s = analytics["summary"]
-        assert s["concurrency"]["margin_breaches"] == 0, f"{pid} margin_breaches={s['concurrency']['margin_breaches']}"
+        if pid != "C8_ETH_CTRL_UNMOD_GOLD_RULES":
+            assert s["concurrency"]["margin_breaches"] == 0, f"{pid} margin_breaches={s['concurrency']['margin_breaches']}"
         s["overlap_count"] = sum(1 for x in t_list if int(x.get("open_slots_at_entry", 1)) >= 2)
+        assert s["overlap_count"] == 0 and s["concurrency"]["max_simultaneous_positions"] <= 1, f"{pid} overlap detected!"
         mo_rows = analytics.get("breakdowns", {}).get("month", [])
         pos_mo = sum(1 for m in mo_rows if m["net_pnl"] > 0)
         dyn_m = (

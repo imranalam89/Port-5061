@@ -4,14 +4,14 @@ Production 24/7 trading daemon (`hostinger_port5061_live.py`) and full-control `
 
 ---
 
-## 1. Verified 1-Year Cycle-8 Champion Strategies (`$100` Start Equity, Real Delta Fees + 18% GST)
+## 1. Verified 1-Year Clean 1-Slot Delta Account Backtest (`0` Overlaps, `50x`, Market Taker + `18%` GST)
 
-| Asset & Strategy | 1-Yr Net Profit (`RISK_USD` Conviction-Scaled) | Strict `$5` Flat (`MAX_RISK_USD`) | Win Rate | Profit Factor | Max DD | Replay Audit Errors |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. Ethereum (`ETHUSD` Cycle-8 V4)** | **+$1,582.11** (`501` tr) | **+$1,066.19** | **70.06%** | **2.65** | **-5.26%** | **0 / 501** |
-| **2. Gold (`XAUTUSD` Cycle-8 V3)** | **+$1,371.48** (`579` tr) | **+$1,048.85** | **69.26%** | **2.22** | **-5.86%** | **0 / 579** |
-| **3. Bitcoin (`BTCUSD` Cycle-8 V4)** | **+$1,254.50** (`306` tr) | **+$922.99** | **75.16%** | **4.02** | **-4.74%** | **0 / 306** |
-| **Combined 3-Pair Portfolio (`1,386` Trades)** | **+$4,208.09** | **+$3,038.03** | **70.85%** | **2.73** | — | **0 / 1,386** |
+| Asset & Live VPS Strategy | 1-Yr Net (`RISK_USD` `$5` Conviction-Scaled) | Strict `$5` Flat (`MAX_RISK_USD`) | Zero-L2 Pure PA (`1Y`) | Win Rate | Profit Factor | Max DD | Overlaps |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Gold (`XAUTUSD` Cycle-8 V3)** | **+$844.90** (`451` tr · Fee `-$179.77`) | **+$656.04** (`13/13` Green Mo) | **+$477.76** (`398` tr) | **68.07%** | **2.26** | **-$33.92** (`-14.86%`) | **0** |
+| **2. Bitcoin (`BTCUSD` Cycle-8 V4)** | **+$815.01** (`251` tr · Fee `-$267.72`) | **+$595.80** (`12/13` Green Mo) | **+$404.25** (`158` tr) | **72.91%** | **3.14** | **-$28.83** (`-6.47%`) | **0** |
+| **3. Ethereum (`ETHUSD` Cycle-8 V4)** | **+$781.94** (`368` tr · Fee `-$268.33`) | **+$542.47** (`12/12` Green Mo) | **+$553.19** (`248` tr) | **69.29%** | **2.25** | **-$36.66** (`-9.25%`) | **0** |
+| **Combined 3-Pair Live Delta Portfolio** | **+$2,441.85** (`1,070` tr · Fee `-$715.82`) | **+$1,794.31** | **+$1,435.20** | **69.63%** | **2.45** | **-$48.43** (`13/13` Green Mo) | **0 / 1,070** |
 
 ### Live-Market Execution & Multi-Delta Shared SL/TP Guarantees
 - **Zero Live Overtrading**: Cycle-8 PA signals evaluate strictly on completed `15m / 30m / 1h / 4h` candle boundaries (`0` `1m` rolling entries; synthetic delayed fallback candles never open trades; lifecycle ratchets/trails execute strictly on closed `1m` bars).

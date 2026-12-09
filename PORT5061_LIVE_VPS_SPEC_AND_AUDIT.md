@@ -7,14 +7,14 @@
 
 ---
 
-## 1. Verified 1-Year Cycle-8 Backtest Performance (`$100` Start Equity, Real Delta Fees + 18% GST)
+## 1. Verified 1-Year Clean 1-Slot Delta Account Performance (`0` Overlaps, `50x`, Market Taker + `18%` GST)
 
-| Asset & Champion Strategy | Scaled Champion (`RISK_USD` Conviction-Scaled) | Strict `$5.00` Flat (`MAX_RISK_USD`) | Win Rate | Profit Factor | Max Equity DD | Green Months | 1m Chart-Replay Audit Errors |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. Ethereum (`ETHUSD` Cycle-8 V4)** | **+\$1,582.11** (*Max-Profit Variant: +\$1,631.69*) | **+\$1,066.19** | **70.26%** (`501` tr) | **2.65** | **-5.26%** | **12 / 13** | **0 / 501** |
-| **2. Gold (`XAUTUSD` Cycle-8 V3)** | **+\$1,371.48** | **+\$1,048.85** | **68.05%** (`579` tr) | **2.22** | **-5.86%** | **12 / 13** | **0 / 579** |
-| **3. Bitcoin (`BTCUSD` Cycle-8 V4)** | **+\$1,254.50** | **+\$922.99** | **75.16%** (`306` tr) | **4.02** | **-4.74%** | **13 / 13** | **0 / 306** |
-| **Combined 3-Pair Sum (`1,386` Trades)** | **+\$4,208.09** | **+\$3,038.03** | **70.42%** | **2.73** | — | — | **0 / 1,386** |
+| Asset & Live VPS Strategy | Scaled Champion (`RISK_USD` `$5` Base) | Strict `$5.00` Flat (`MAX_RISK_USD`) | Zero-L2 Pure PA (`1Y`) | Win Rate | Profit Factor | Max DD (`$` / `%`) | Green Months | Overlaps |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Gold (`XAUTUSD` Cycle-8 V3)** | **+\$844.90** (`451` tr · Fee `-\$179.77`) | **+\$656.04** | **+\$477.76** (`398` tr) | **68.07%** | **2.26** | **-\$33.92** (`-14.86%`) | **11 / 13** (`13/13` Flat `\$5`) | **0 / 451** |
+| **2. Bitcoin (`BTCUSD` Cycle-8 V4)** | **+\$815.01** (`251` tr · Fee `-\$267.72`) | **+\$595.80** | **+\$404.25** (`158` tr) | **72.91%** | **3.14** | **-\$28.83** (`-6.47%`) | **13 / 13** | **0 / 251** |
+| **3. Ethereum (`ETHUSD` Cycle-8 V4)** | **+\$781.94** (`368` tr · Fee `-\$268.33`) | **+\$542.47** | **+\$553.19** (`248` tr) | **69.29%** | **2.25** | **-\$36.66** (`-9.25%`) | **12 / 12** | **0 / 368** |
+| **Combined 3-Pair Live Delta Portfolio** | **+\$2,441.85** (`1,070` tr · Fee `-\$715.82`) | **+\$1,794.31** | **+\$1,435.20** | **69.63%** | **2.45** | **-\$48.43** (`-8.35%`) | **13 / 13** | **0 / 1,070** |
 
 ---
 

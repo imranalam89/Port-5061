@@ -287,16 +287,19 @@ def sim_btc_1m(B: dict, sig: dict, ex_kw: dict, sl_min_pct: float = 0.0065, sl_m
     if i1 < 10 or i1 >= n1 - 15:
         if _cache is not None: _cache[key] = None
         return None
+    def _rtk_btc(v: float) -> float:
+        return round(round(float(v) * 2.0) / 2.0, 2)
+
     is_l = sig["direction"] == "LONG"
     half_sp = 0.5 * float(sp1[i1]); c_px = float(c1[i1])
     slip = round(max(0.50, 0.000015 * c_px), 2)
-    epx = round(c_px + ((half_sp + slip) if is_l else -(half_sp + slip)), 2)
+    epx = _rtk_btc(c_px + ((half_sp + slip) if is_l else -(half_sp + slip)))
     atr_v = float(sig["tf_atr"])
     raw_sw = ((epx - float(sig["sw_extreme"])) if is_l else (float(sig["sw_extreme"]) - epx)) + 0.30 * atr_v
-    sl_d = round(float(np.clip(max(raw_sw, ex_kw["sl_atr_m"] * atr_v), round(sl_min_pct * epx, 2), round(sl_max_pct * epx, 2))), 2)
-    cur_sl = round(epx - sl_d if is_l else epx + sl_d, 2)
-    tp1_px = round(epx + ex_kw["tp1_r"] * sl_d if is_l else epx - ex_kw["tp1_r"] * sl_d, 2)
-    tp2_px = round(epx + ex_kw["tp2_r"] * sl_d if is_l else epx - ex_kw["tp2_r"] * sl_d, 2)
+    sl_d = _rtk_btc(float(np.clip(max(raw_sw, ex_kw["sl_atr_m"] * atr_v), round(sl_min_pct * epx, 2), round(sl_max_pct * epx, 2))))
+    cur_sl = _rtk_btc(epx - sl_d if is_l else epx + sl_d)
+    tp1_px = _rtk_btc(epx + ex_kw["tp1_r"] * sl_d if is_l else epx - ex_kw["tp1_r"] * sl_d)
+    tp2_px = _rtk_btc(epx + ex_kw["tp2_r"] * sl_d if is_l else epx - ex_kw["tp2_r"] * sl_d)
 
     stage, tp1_filled, rem_frac, be_i1 = 0, False, 1.0, 999999999
     mfe_pts, mae_pts = 0.0, 0.0
@@ -453,8 +456,9 @@ def simulate_btc_c8_profile(
     include_pa: bool = True, include_l2: bool = True, l2_min_votes: int = 5,
     l2_veto_mode: str = "RATIO_OR_WALL", l2_vol_scaled: bool = True, l2_v3_boost: bool = True,
     pa_vol_scaled: bool = False, pa_scale_ver: str = "v4", sl_cd_s: int = 3600, ex_override: dict = None,
-    fee_e: float = 0.0002, fee_x: float = 0.0005, spread_mult: float = 1.0, extra_slip_pct: float = 0.0,
-    leverage: float = 100.0, smin: float = 0.0065, smax: float = 0.0200,
+    fee_e: float = 0.0005 * 1.18, fee_mk: float = 0.0002 * 1.18, fee_x: float = 0.0005 * 1.18,
+    spread_mult: float = 1.0, extra_slip_pct: float = 0.0,
+    leverage: float = 50.0, smin: float = 0.0065, smax: float = 0.0200,
     custom_filter=None, _cache: dict = None,
 ) -> list[dict]:
     events = []
@@ -516,7 +520,8 @@ def simulate_btc_c8_profile(
             if custom_filter and not custom_filter("V3_L2", vc, "EXECUTE"): continue
             events.append({"src": "V3_L2", "entry_ts": int(vc["entry_ts"]), "exit_ts": int(vc["exit_ts"]), "cand": vc})
 
-    events.sort(key=lambda e: (e["entry_ts"], 0 if e["src"] == "V3_L2" else 1, e["cand"]["pod_id"]))
+    # Live VPS Priority: 1. Cycle-8 PA (`0`), 2. Co-Exec V3_L2 (`1`)
+    events.sort(key=lambda e: (e["entry_ts"], 0 if e["src"] == "PA" else 1, e["cand"]["pod_id"]))
     eq = float(START_EQUITY); active = []; sl_pa = sl_v3 = -999
     pod_sl = defaultdict(lambda: -999); d_pa = defaultdict(int); d_v3 = defaultdict(int); out = []
 
@@ -531,7 +536,8 @@ def simulate_btc_c8_profile(
         ds = cand["date"]; pid_s = cand["pod_id"]; dirc = cand["direction"]
         st = []
         for s in active:
-            if s["exit_ts"] <= ets:
+            # Strict `<` matches live VPS `m.last_close_bar_ts == b_ts` (0 overlapping or touching trades)
+            if s["exit_ts"] < ets:
                 eq = round(eq + s["net_pnl_usd"], 2)
                 if s["net_pnl_usd"] <= -2.8:
                     if s["src"] == "V3_L2":
@@ -546,14 +552,13 @@ def simulate_btc_c8_profile(
             if ets < sl_v3 or d_v3[ds] >= 2: continue
         else:
             if ets < sl_pa or ets < pod_sl[pid_s] or d_pa[ds] >= 3: continue
-        if sum(1 for s in active if s["be_ts"] > ets) >= 5 or len(active) >= 7: continue
-        if any(s["direction"] != dirc for s in active): continue
-        if any(s["pod_id"] == pid_s and s["be_ts"] > ets for s in active): continue
+        # Strict Single Net Delta Position (`max_active = 1`, ZERO overlapping trades)
+        if len(active) >= 1: continue
 
         epx = float(cand["entry_price"]); um = sum(s["mg_usd"] for s in active)
-        cap = min(eq * 0.90 - um, eq * 0.55)
+        cap = max(0.0, eq * 0.85 - um)
         if cap < 4.0: continue
-        max_lots = int((cap * leverage) / max(epx * LOT_SIZE, 1e-6))
+        max_lots = min(2000, int((cap * leverage) / max(epx * LOT_SIZE, 1e-6)))
         if max_lots < 1: continue
 
         is_oos = ds >= OOS_SPLIT_STR
@@ -584,11 +589,11 @@ def simulate_btc_c8_profile(
             if cand["tp1_filled"]:
                 q1 = round(int((qty * cand["tp1_w"]) / LOT_SIZE) * LOT_SIZE, 3); q2 = round(qty - q1, 3)
                 gross = round(q1 * cand["tp1_pts"] + q2 * cand["rem_pts"] - extra_c * qty, 2)
-                fx = fee_e if cand["exit_reason"] == "TP2_TARGET" else fee_x
-                fee = round(fee_e * qty * epx + fee_e * q1 * cand["tp1_price"] + fx * q2 * cand["exit_price"], 2)
+                fx = fee_mk if cand["exit_reason"] == "TP2_TARGET" else fee_x
+                fee = round(fee_e * qty * epx + fee_mk * q1 * cand["tp1_price"] + fx * q2 * cand["exit_price"], 2)
             else:
                 gross = round(qty * (cand["rem_pts"] - extra_c), 2)
-                fx = fee_e if cand["exit_reason"] == "TP2_TARGET" else fee_x
+                fx = fee_mk if cand["exit_reason"] == "TP2_TARGET" else fee_x
                 fee = round(qty * (fee_e * epx + fx * cand["exit_price"]), 2)
             net = round(gross - fee, 2); mg = round(qty * epx / leverage, 2)
             bi = int(cand["be_i1"]); be_ts = int(B["ts1"][bi]) if bi < len(B["ts1"]) else xts + 1
@@ -646,13 +651,13 @@ def simulate_btc_c8_profile(
                 elif hr < 7: scale = round(scale * 0.85, 3)
                 if l2_v3_boost and cand.get("playbook") == "BTC_COIL120_JUDAS_TRAP" and vc >= 6:
                     scale = round(min(1.60, scale * 1.12), 3)
-            f_mult = (fee_e + fee_x) / 0.0007
             extra_c = (spread_mult - 1.0) * float(cand.get("spread_pts", 0.5)) + 2.0 * extra_slip_pct * epx
             des_lots = max(1, int(round(int(cand["lots"]) * scale)))
             lots = min(max_lots, des_lots); qty = round(lots * LOT_SIZE, 3)
             qty_ratio = qty / max(int(cand["lots"]) * LOT_SIZE, 1e-6)
             gross = round(float(cand["gross_pnl_usd"]) * qty_ratio - extra_c * qty, 2)
-            fee = round(float(cand["fee_usd"]) * qty_ratio * f_mult, 2)
+            is_mk_l2 = any(k in str(cand.get("exit_reason", "")) for k in ("TP", "CEILING"))
+            fee = round(qty * (fee_e * epx + (fee_mk if is_mk_l2 else fee_x) * float(cand["exit_price"])), 2)
             net = round(gross - fee, 2); mg = round(qty * epx / leverage, 2)
             be_ts = int(cand["causal_be_ts"])
             yes_ag = list(cand.get("confirming_agents", [])) if isinstance(cand.get("confirming_agents"), list) else ["17:ATLAS", "4:OWEN", "5:LEO", "7:NINA"]
@@ -720,22 +725,23 @@ def render_btc_c8_html(payload: dict, out_html_path: str) -> float:
     ncp15 = payload["next_candle_model_summary"]["15m_y_1bar"]
 
     nav_btns = (
-        f'<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;background:rgba(245,158,11,0.18);">₿ BTC Cycle-8 1Y ({cs["trades"]}T · +${cs["net_pnl_usd"]:.0f})</a>'
-        '<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;">👑 Gold Cycle-8 1Y (+$1,090)</a>'
-        '<a class="btn" href="backtest_BTC_OCT8_PORT5061_INSTITUTIONAL_REPORT.html" style="text-decoration:none;">⚡ BTC Oct8 P3</a>'
+        f'<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;background:rgba(245,158,11,0.18);">₿ BTC Cycle-8 V4 (1-Slot · {cs["trades"]}T · +${cs["net_pnl_usd"]:.0f})</a>'
+        '<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#10b981;color:#10b981;">👑 Gold Cycle-8 V3 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="backtest_ETH_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#06b6d4;color:#22d3ee;">Ξ ETH Cycle-8 V4 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="live_journal_multibroker.html" style="text-decoration:none;border-color:#a855f7;color:#d8b4fe;">📊 Live Control Journal</a>'
     )
 
     replacements = [
         ("<title>Delta Exchange Bitcoin (BTCUSD) — Oct 8 – Present All-16-Agent + Real L2 Backtest Report</title>",
-         f"<title>PORT 5061 · BTCUSD Cycle-8 Alpha Hybrid 1Y ({cs['trades']}T · {cs['wr_pct']:.1f}% WR · PF {cs['pf']:.2f} · +${cs['net_pnl_usd']:.2f})</title>"),
+         f"<title>PORT 5061 · BTCUSD Cycle-8 V4 Clean 1-Slot Delta Backtest ({cs['trades']}T · {cs['wr_pct']:.1f}% WR · PF {cs['pf']:.2f} · +${cs['net_pnl_usd']:.2f})</title>"),
         ('<div class="badge-crown">DELTA BTC · REAL L2 + 6-JOURNAL MERGE</div>',
-         f'<div class="badge-crown">PORT 5061 · BTCUSD CYCLE-8 V4 ALPHA (CHOP/HOUR/VOTE FILTERED + COIL/BOS + REAL L2) · {cs["trades"]}T · {cs["wr_pct"]:.2f}% WR · PF {cs["pf"]:.2f} · +${cs["net_pnl_usd"]:.2f}</div>'),
+         f'<div class="badge-crown">PORT 5061 · BTCUSD CYCLE-8 V4 · STRICT 1-SLOT DELTA PARITY (0 OVERLAPS · TAKER+18% GST · {cs["trades"]}T · {cs["wr_pct"]:.2f}% WR · PF {cs["pf"]:.2f} · +${cs["net_pnl_usd"]:.2f})</div>'),
         ('<h1 id="hdrTitle">Delta Exchange India BTCUSD — All-16-Agent + Real L2 Backtest (Oct 8 – Present)</h1>',
-         '<h1 id="hdrTitle">₿ PORT 5061 BTCUSD Cycle-8 V4 Hybrid — Loss-Filtered 1-Year PA + Multi-TF Coil/BOS + Oct 8 Real-L2</h1>'),
+         '<h1 id="hdrTitle">₿ PORT 5061 BTCUSD Cycle-8 V4 — Exact Live Delta Account Rules (Strict 1-Slot · 0 Overlaps · 50x · Market Taker + 18% GST)</h1>'),
         ('<div class="header-actions">', '<div class="header-actions">' + nav_btns),
-        ("Pure Delta 7.1-Mo Bars", "366 Days · 24/7 Delta BTCUSD 1m Bars + Oct 8–Nov 28 Real L2 Overlay"),
-        ("0.01% Delta Fee", "Real Delta BTC 0.02% Maker / 0.05% Taker Fees (Also Tested 2× Stress)"),
-        ("0.02% Maker / 0.05% Taker", "0.02% Maker / 0.05% Taker (Delta BTC Exact)"),
+        ("Pure Delta 7.1-Mo Bars", "366 Days · Strict 1-Slot (0 Overlaps) · 24/7 Delta BTCUSD 1m Bars + Oct 8 Real L2"),
+        ("0.01% Delta Fee", "Live Delta 0.059% Taker Entry / 0.0236% Maker TP (18% GST Incl.)"),
+        ("0.02% Maker / 0.05% Taker", "0.059% Taker / 0.0236% Maker (18% GST Incl.)"),
         ('🧬 Merged Super-Strategies (<span class="text-green">All 6 Champion Journals Merged, Strict Single-Slot Zero Overlap</span>)',
          f'₿ Cycle-8 BTC Portfolios (<span class="text-green">Vol-Scaled Hybrid: +${cs["net_pnl_usd"]:.2f} [PF {cs["pf"]:.2f}] | Flat $5: +${cf5["net_pnl_usd"]:.2f} | Zero-L2 PA: +${cpa["net_pnl_usd"]:.2f} (OOS PF {cpa["oos_stats"]["pf"]:.2f}) | Unmodified Gold Transfer: ${cgold_tr["net_pnl_usd"]:+.2f}</span>)'),
         ('<div><strong style="color:#fff;">🏆 6 Individual Discovered Delta BTC + Real L2 Champions</strong> (from 6,336 Combinations)</div>\n      <div>Click any of the 12 strategies above to switch all charts, breakdowns, calendar, and trade journal</div>',
@@ -916,9 +922,9 @@ def main():
     p_vol    = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_HYBRID_VOL_SCALED",     strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", _cache=sc)
     p_flat5  = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_HYBRID_FLAT5",          strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=False,l2_v3_boost=False,pa_vol_scaled=False, _cache=sc)
     p_pure   = simulate_btc_c8_profile(B, all_raw, [],      "C8_BTC_PURE_PA_1Y_REAL_FEE",   strategy_ver="v4", allow_new_pods=True,  include_l2=False, l2_veto_mode="NONE", pa_vol_scaled=False, _cache=sc)
-    p_par01  = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_HYBRID_GOLD_PARITY_01", strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", fee_e=0.0001, fee_x=0.0001, _cache=sc)
+    p_par01  = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_HYBRID_GOLD_PARITY_01", strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", fee_e=0.0001*1.18, fee_mk=0.0001*1.18, fee_x=0.0001*1.18, _cache=sc)
     p_goldtr = simulate_btc_c8_profile(B, all_raw, [],      "C8_BTC_UNMODIFIED_GOLD_TRANSFER", unmodified_gold_mode=True, v3_mode=False, include_l2=False, l2_veto_mode="NONE", sl_cd_s=1800, _cache=sc)
-    p_st2x   = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_STRESS_2X_REAL_FEE",    strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", fee_e=0.0003, fee_x=0.00075, spread_mult=2.0, extra_slip_pct=0.0001, _cache=sc)
+    p_st2x   = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_STRESS_2X_REAL_FEE",    strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", fee_e=0.00075*1.18, fee_mk=0.0003*1.18, fee_x=0.00075*1.18, spread_mult=2.0, extra_slip_pct=0.0001, _cache=sc)
 
     p_50x    = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_HYBRID_VOL_50X",        strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4", leverage=50.0, _cache=sc)
     p_cofire = simulate_btc_c8_profile(B, all_raw, l2_pool, "C8_BTC_V4_COFIRE_BOOST",       strategy_ver="v4", allow_new_pods=True,  l2_min_votes=5, l2_vol_scaled=True, l2_v3_boost=True, pa_vol_scaled=True,  pa_scale_ver="v4_cofire", _cache=sc)
@@ -954,6 +960,7 @@ def main():
         if pid != "C8_BTC_UNMODIFIED_GOLD_TRANSFER":
             assert s["concurrency"]["margin_breaches"] == 0, f"{pid} mb={s['concurrency']['margin_breaches']}"
         s["overlap_count"] = sum(1 for x in t_list if int(x.get("open_slots_at_entry", 1)) >= 2)
+        assert s["overlap_count"] == 0 and s["concurrency"]["max_simultaneous_positions"] <= 1, f"{pid} overlap detected!"
         mo_rows = analytics.get("breakdowns", {}).get("month", []); pos_mo = sum(1 for m in mo_rows if m["net_pnl"] > 0)
         dyn_m = f"{s['trades']}T · {s['wr_pct']:.2f}% WR · PF {s['pf']:.2f} · IS ${s['is_stats']['net_pnl']:+,.2f} · OOS ${s['oos_stats']['net_pnl']:+,.2f} · Net ${s['net_pnl_usd']:+,.2f} · DD -{s['max_dd_pct']:.2f}% · PosMo {pos_mo}/{len(mo_rows)}"
         profiles[pid] = {

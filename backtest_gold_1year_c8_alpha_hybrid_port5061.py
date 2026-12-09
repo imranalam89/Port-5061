@@ -435,7 +435,7 @@ def simulate_c8_hybrid(
     c8_v2_filters: bool = True, pa_vol_scaled: bool = False,
     v3_vol_scaled: bool = False, use_causal_v3_be: bool = True, pod_sl_cd_s: int = 7200,
     spread_mult: float = 1.0, extra_slip: float = 0.0, fee_mult: float = 1.0,
-    max_open_risk: int = 5, max_active: int = 7,
+    max_open_risk: int = 1, max_active: int = 1,
     custom_event_filter=None, _cache: dict = None,
 ) -> list[dict]:
     events = []
@@ -509,7 +509,8 @@ def simulate_c8_hybrid(
                 continue
             events.append({"src": "V3_L2", "entry_ts": int(vc["entry_ts"]), "exit_ts": int(vc["exit_ts"]), "cand": vc})
 
-    events.sort(key=lambda e: (e["entry_ts"], 0 if e["src"] == "V3_L2" else 1, e["cand"]["pod_id"]))
+    # Live VPS Priority: 1. Cycle-8 PA (`0`), 2. Co-Exec V3_L2 (`1`)
+    events.sort(key=lambda e: (e["entry_ts"], 0 if e["src"] == "PA" else 1, e["cand"]["pod_id"]))
 
     eq = float(START_EQUITY)
     active = []
@@ -518,8 +519,10 @@ def simulate_c8_hybrid(
     last_v3_pod_ts = defaultdict(lambda: -999)
     last_v3_any_ts = -999
     day_sls_pa, day_sls_v3, day_v3_tr = defaultdict(int), defaultdict(int), defaultdict(int)
+    day_tot_tr, day_tot_net = defaultdict(int), defaultdict(float)
     out = []
-    fee_r = FEE_PER_SIDE * fee_mult
+    # Official Delta Exchange India Gold Fee + 18% GST (`0.01% * 1.18 = 0.0118%/side`)
+    fee_r = FEE_PER_SIDE * 1.18 * fee_mult
 
     ag_map = {
         "PA2_TREND_PB": "17:ATLAS", "PA1_SWEEP": "5:LEO", "PA4_RANGE_PIN": "9:ELENA",
@@ -535,8 +538,10 @@ def simulate_c8_hybrid(
 
         still = []
         for slt in active:
-            if slt["exit_ts"] <= ets:
+            # Strict `<` matches live VPS `m.last_close_bar_ts == b_ts` (no same-bar close->reopen & 0 chart overlap)
+            if slt["exit_ts"] < ets:
                 eq = round(eq + slt["net_pnl_usd"], 2)
+                day_tot_net[slt["date"]] += float(slt["net_pnl_usd"])
                 if slt["net_pnl_usd"] <= -2.8:
                     if slt["src"] == "V3_L2":
                         day_sls_v3[slt["date"]] += 1
@@ -549,6 +554,10 @@ def simulate_c8_hybrid(
                 still.append(slt)
         active = still
 
+        # Live VPS `_gold_daily_cap_ok`: max 10 trades/day & -$28.00 daily realized loss guard
+        if day_tot_tr[d_s] >= 10 or day_tot_net[d_s] <= -28.0:
+            continue
+
         if src == "V3_L2":
             if ets < sl_until_v3 or day_sls_v3[d_s] >= 2:
                 continue
@@ -560,8 +569,7 @@ def simulate_c8_hybrid(
             if ets < sl_until_pa or ets < pod_sl_until[pod_id] or day_sls_pa[d_s] >= 2:
                 continue
 
-        open_risk = sum(1 for s in active if s["be_ts"] > ets)
-        if open_risk >= max_open_risk or len(active) >= max_active:
+        if len(active) >= max_active or sum(1 for s in active if s["be_ts"] > ets) >= max_open_risk:
             continue
         if any(s["direction"] != dirc for s in active):
             continue
@@ -570,10 +578,10 @@ def simulate_c8_hybrid(
 
         epx = float(cand["entry_price"])
         used_mg = sum(s["mg_usd"] for s in active)
-        slot_cap_mg = min(eq * 0.90 - used_mg, eq * 0.55)
+        slot_cap_mg = max(0.0, eq * 0.85 - used_mg)
         if slot_cap_mg < 4.0:
             continue
-        max_lots = int((slot_cap_mg * 50.0) / max(epx * LOT_SIZE, 1e-6))
+        max_lots = min(5000, int((slot_cap_mg * 50.0) / max(epx * LOT_SIZE, 1e-6)))
         if max_lots < 1:
             continue
 
@@ -724,6 +732,7 @@ def simulate_c8_hybrid(
                 "learner_fix": "V3 Real-L2 Multi-Pod w/ Causal +0.80R BE Slot Unlock co-executed from 2026-10-08.",
             }
 
+        day_tot_tr[d_s] += 1
         out.append(tr_row)
         active.append(tr_row)
 
@@ -752,30 +761,29 @@ def render_c8_html(payload: dict, out_html_path: str) -> float:
     ncp15 = payload["next_candle_model_summary"]["15m_y_1bar"]
 
     nav_btns = (
-        f'<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#10b981;color:#10b981;background:rgba(16,185,129,0.18);">👑 Gold Cycle-8 V2 ({cv["trades"]}T · +${cv["net_pnl_usd"]:.0f})</a>'
-        '<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;">₿ BTC Cycle-8 V4 ($5 · 306T · +$1,255)</a>'
-        f'<a class="btn" href="backtest_GOLD_1YEAR_HYBRID_PA_L2_NCP_PORT5061_REPORT.html" style="text-decoration:none;">🌟 Cycle-7 Hybrid (+${c7s["net_pnl_usd"]:.0f})</a>'
-        '<a class="btn" href="backtest_GOLD_1YEAR_MULTIPOD_PA_REGIME_PORT5061_REPORT.html" style="text-decoration:none;">⚡ Cycle-6 Pure-PA</a>'
-        '<a class="btn" href="backtest_GOLD_1YEAR_MAXPROFIT_FLAT5_PORT5061_REPORT.html" style="text-decoration:none;">💎 Cycle-5 G6</a>'
+        f'<a class="btn" href="backtest_GOLD_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#10b981;color:#10b981;background:rgba(16,185,129,0.18);">👑 Gold Cycle-8 V3 (1-Slot · {cv["trades"]}T · +${cv["net_pnl_usd"]:.0f})</a>'
+        '<a class="btn" href="backtest_BTC_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#f59e0b;color:#f59e0b;">₿ BTC Cycle-8 V4 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="backtest_ETH_1YEAR_C8_ALPHA_HYBRID_PORT5061_REPORT.html" style="text-decoration:none;border-color:#06b6d4;color:#22d3ee;">Ξ ETH Cycle-8 V4 (1-Slot Live Delta)</a>'
+        '<a class="btn" href="live_journal_multibroker.html" style="text-decoration:none;border-color:#a855f7;color:#d8b4fe;">📊 Live Control Journal</a>'
     )
 
     replacements = [
         (
             "<title>Delta Exchange Bitcoin (BTCUSD) — Oct 8 – Present All-16-Agent + Real L2 Backtest Report</title>",
-            f"<title>PORT 5061 · Gold Cycle-8 V2 Alpha Hybrid 1Y ({cv['trades']}T · {cv['wr_pct']:.1f}% WR · PF {cv['pf']:.2f} · +${cv['net_pnl_usd']:.2f})</title>",
+            f"<title>PORT 5061 · Gold Cycle-8 V3 Clean 1-Slot Delta Backtest ({cv['trades']}T · {cv['wr_pct']:.1f}% WR · PF {cv['pf']:.2f} · +${cv['net_pnl_usd']:.2f})</title>",
         ),
         (
             '<div class="badge-crown">DELTA BTC · REAL L2 + 6-JOURNAL MERGE</div>',
-            f'<div class="badge-crown">PORT 5061 · GOLD CYCLE-8 V2 CHAMPION ({cv["trades"]}T · {cv["wr_pct"]:.2f}% WR · PF {cv["pf"]:.2f} · +${cv["net_pnl_usd"]:.2f} | Strict $5: +${cs["net_pnl_usd"]:.2f})</div>',
+            f'<div class="badge-crown">PORT 5061 · GOLD CYCLE-8 V3 · STRICT 1-SLOT DELTA PARITY (0 OVERLAPS · 18% GST · {cv["trades"]}T · {cv["wr_pct"]:.2f}% WR · PF {cv["pf"]:.2f} · +${cv["net_pnl_usd"]:.2f} | Strict $5: +${cs["net_pnl_usd"]:.2f})</div>',
         ),
         (
             '<h1 id="hdrTitle">Delta Exchange India BTCUSD — All-16-Agent + Real L2 Backtest (Oct 8 – Present)</h1>',
-            '<h1 id="hdrTitle">👑 PORT 5061 Gold Cycle-8 V2 Hybrid — Dead-Hour &amp; Runaway-ADX Filter + PA/V3 Conviction Scaling</h1>',
+            '<h1 id="hdrTitle">👑 PORT 5061 Gold Cycle-8 V3 — Exact Live Delta Account Rules (Strict 1-Slot · 0 Overlaps · 50x · 0.0118%/side incl. 18% GST)</h1>',
         ),
         ('<div class="header-actions">', '<div class="header-actions">' + nav_btns),
-        ("Pure Delta 7.1-Mo Bars", "366 Days · Dead-Hr/PA4-ADX Filter + 7200s Pod CD + Conviction Scaling + Oct 8 Real MBP-10 L2"),
-        ("0.01% Delta Fee", "Live Spread + Slippage + 0.01%/side (Tested to 3x Extreme)"),
-        ("0.02% Maker / 0.05% Taker", "Live Spread + Slippage + 0.01% Delta"),
+        ("Pure Delta 7.1-Mo Bars", "366 Days · Strict 1-Slot (0 Overlaps) + 7200s Pod CD + Conviction Scaling + Oct 8 Real MBP-10 L2"),
+        ("0.01% Delta Fee", "Live Spread + Slippage + 0.0118%/side (18% GST Incl.)"),
+        ("0.02% Maker / 0.05% Taker", "Live Spread + Slippage + 0.0118% Delta (18% GST Incl.)"),
         (
             '🧬 Merged Super-Strategies (<span class="text-green">All 6 Champion Journals Merged, Strict Single-Slot Zero Overlap</span>)',
             f'👑 Gold Cycle-8 V2 Portfolios (<span class="text-green">#1 V2 Scaled: +${cv["net_pnl_usd"]:.2f} [{cv["wr_pct"]:.1f}% · PF {cv["pf"]:.2f}] | #2 V2 Strict $5: +${cs["net_pnl_usd"]:.2f} | V1 Ref: +${c8v1["net_pnl_usd"]:.2f} | 2× Stress: +${str2x["net_pnl_usd"]:.2f} | 3× Stress: +${str3x["net_pnl_usd"]:.2f}</span>)',
@@ -1041,6 +1049,8 @@ def main():
         s = analytics["summary"]
         assert s["concurrency"]["margin_breaches"] == 0, f"{pid} margin_breaches={s['concurrency']['margin_breaches']}"
         s["overlap_count"] = sum(1 for x in t_list if int(x.get("open_slots_at_entry", 1)) >= 2)
+        if pid != "C7_HYBRID_REF_FLAT5":
+            assert s["overlap_count"] == 0 and s["concurrency"]["max_simultaneous_positions"] <= 1, f"{pid} overlap detected!"
         mo_rows = analytics.get("breakdowns", {}).get("month", [])
         pos_mo = sum(1 for m in mo_rows if m["net_pnl"] > 0)
         dyn_m = (
@@ -1264,7 +1274,7 @@ def main():
             "oos_range_label": f"PA OOS + Real-L2 ({OOS_SPLIT_STR}..{end_day_str})",
             "is_range_label": "In-Sample C8 PA+ML (2025-12-03..2026-09-30)",
             "real_l2_pct": round(sum(1 for t in p_c8_flat5 if t.get("has_real_l2")) / max(len(p_c8_flat5), 1) * 100.0, 1),
-            "fee_label": "Live Spread + Slippage + 0.01%/side Delta",
+            "fee_label": "Live Spread + Slippage + 0.0118%/side Delta (18% GST Incl.) · Strict 1-Slot (0 Overlaps)",
             "leverage_cap": 50, "start_equity": START_EQUITY,
         },
         "next_candle_model_summary": ncp_summary,
